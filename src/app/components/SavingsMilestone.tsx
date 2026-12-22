@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { X, Sparkles, TrendingUp } from 'lucide-react';
+import { X, Sparkles, TrendingUp, Trophy, Award, ArrowRight } from 'lucide-react';
 import { UserSettings, formatCurrency } from '../types';
 
 interface SavingsMilestoneProps {
@@ -20,10 +20,11 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
   let goalAmount = settings.savingsGoalAmount;
   let totalSaved = settings.totalSaved;
 
-  if (settings.savingsGoals && settings.savingsGoals.length > 0) {
+  const activeGoals = (settings.savingsGoals || []).filter(g => !g.archivedAt);
+  if (activeGoals.length > 0) {
     const activeGoal = settings.priorityGoalId 
-      ? settings.savingsGoals.find(g => g.id === settings.priorityGoalId) || settings.savingsGoals[0]
-      : settings.savingsGoals[0];
+      ? activeGoals.find(g => g.id === settings.priorityGoalId) || activeGoals[0]
+      : activeGoals[0];
     goalName = activeGoal.name;
     goalAmount = activeGoal.amount;
     totalSaved = activeGoal.savedSoFar;
@@ -59,13 +60,15 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
         </button>
 
         <div className="flex flex-col items-center text-center space-y-5 pt-2">
-          {/* Animated mascot */}
+          {/* Animated badge */}
           <motion.div
-            animate={{ rotate: [0, -12, 12, -8, 8, 0], scale: [1, 1.12, 1.12, 1, 1] }}
-            transition={{ duration: 1.4, repeat: isWeekly ? 1 : 3, repeatDelay: 0.4 }}
-            className="text-7xl select-none"
+            animate={{ scale: [1, 1.08, 1] }}
+            transition={{ duration: 1.4, repeat: isWeekly ? 1 : 2, repeatDelay: 0.4 }}
+            className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-sm ${
+              isWeekly ? 'bg-emerald-50 text-emerald-600' : 'bg-orange-50 text-orange-500'
+            }`}
           >
-            {isWeekly ? '🐶' : '🎉'}
+            {isWeekly ? <Award className="w-8 h-8" /> : <Trophy className="w-8 h-8" />}
           </motion.div>
 
           <motion.div
@@ -77,7 +80,7 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
             <div className="flex items-center justify-center gap-2">
               <Sparkles className={`w-4 h-4 ${isWeekly ? 'text-emerald-500' : 'text-orange-400'}`} />
               <span className={`text-xs font-bold uppercase tracking-widest ${isWeekly ? 'text-emerald-600' : 'text-orange-500'}`}>
-                {isWeekly ? 'Weekly Win! 🙌' : 'Payday Milestone!'}
+                {isWeekly ? 'Weekly Win' : 'Payday Milestone'}
               </span>
               <Sparkles className={`w-4 h-4 ${isWeekly ? 'text-emerald-500' : 'text-orange-400'}`} />
             </div>
@@ -85,21 +88,21 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
             {isWeekly ? (
               <>
                 <h2 className="text-2xl font-black text-slate-800">
-                  You rolled over {formatCurrency(rolloverAmount, settings.currency)}!
+                  You rolled over {formatCurrency(rolloverAmount, settings.currency)}
                 </h2>
                 <p className="text-slate-500 text-sm leading-relaxed max-w-xs">
                   You spent <strong>less</strong> than your daily budget this week. That{' '}
-                  {formatCurrency(rolloverAmount, settings.currency)} is now stacked into your savings rollover! 🏦
+                  {formatCurrency(rolloverAmount, settings.currency)} has been added to your savings rollover.
                 </p>
               </>
             ) : (
               <>
                 <h2 className="text-2xl font-black text-slate-800">
-                  {formatCurrency(savings, settings.currency)} Saved This Month! 🎉
+                  {formatCurrency(savings, settings.currency)} Saved This Month
                 </h2>
                 <p className="text-slate-500 text-sm leading-relaxed max-w-xs">
-                  Your 20% savings just arrived. Plus your weekly rollovers added an extra{' '}
-                  <strong className="text-orange-600">{formatCurrency(rolloverAmount, settings.currency)}</strong>!
+                  Your {Math.round(settings.savingsRatio * 100)}% savings just arrived. Plus your weekly rollovers added an extra{' '}
+                  <strong className="text-orange-600">{formatCurrency(rolloverAmount, settings.currency)}</strong>.
                 </p>
 
                 {/* Running total */}
@@ -123,13 +126,21 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
             >
               <p className="text-xs font-semibold text-orange-500 uppercase tracking-wider mb-1">Goal Progress</p>
               <p className="font-bold text-slate-800">{goalName}</p>
-              <p className="text-sm text-slate-500 mt-1">
-                Only{' '}
-                <strong className="text-orange-600">
-                  {Math.max(0, Math.ceil((goalAmount - totalSaved) / savings))} more months
-                </strong>{' '}
-                to go!
-              </p>
+              {totalSaved >= goalAmount ? (
+                <p className="text-sm text-emerald-600 font-bold mt-1">Goal reached!</p>
+              ) : savings > 0 ? (
+                <p className="text-sm text-slate-500 mt-1">
+                  Only{' '}
+                  <strong className="text-orange-600">
+                    {Math.max(0, Math.ceil((goalAmount - totalSaved) / savings))} more months
+                  </strong>{' '}
+                  to go!
+                </p>
+              ) : (
+                <p className="text-sm text-slate-500 mt-1">
+                  {formatCurrency(Math.max(0, goalAmount - totalSaved), settings.currency)} left to go!
+                </p>
+              )}
               <div className="h-2 bg-orange-100 rounded-full mt-3 overflow-hidden">
                 <motion.div
                   className="h-full bg-orange-400 rounded-full"
@@ -145,13 +156,14 @@ export const SavingsMilestone: React.FC<SavingsMilestoneProps> = ({
           )}
 
           <motion.button
-            whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+            whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
             onClick={onClose}
-            className={`w-full font-bold py-4 rounded-2xl text-sm text-white ${
+            className={`w-full font-bold py-4 rounded-2xl text-sm text-white flex items-center justify-center gap-2 ${
               isWeekly ? 'bg-emerald-500' : 'bg-slate-900'
             }`}
           >
-            {isWeekly ? 'Keep Rolling! 🐾' : "I've Got This! Let's keep going! 🐾"}
+            <span>{isWeekly ? 'Keep Rolling' : 'Continue'}</span>
+            <ArrowRight className="w-4 h-4" />
           </motion.button>
         </div>
       </motion.div>

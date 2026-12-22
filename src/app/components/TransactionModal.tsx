@@ -1,21 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Users, FileText, Trash2, Save } from 'lucide-react';
-import { Transaction } from '../types';
+import { Transaction, formatCurrency, getCurrencySymbol } from '../types';
 
 interface TransactionModalProps {
   transaction: Transaction | null;
+  currency?: string;
   onClose: () => void;
   onUpdate: (updated: Transaction) => void;
   onDelete: (id: string) => void;
 }
 
-export const TransactionModal: React.FC<TransactionModalProps> = ({ transaction, onClose, onUpdate, onDelete }) => {
+export const TransactionModal: React.FC<TransactionModalProps> = ({ transaction, currency = 'USD', onClose, onUpdate, onDelete }) => {
+  const [amountStr, setAmountStr] = useState('');
   const [splitBy, setSplitBy] = useState(1);
   const [description, setDescription] = useState('');
 
   useEffect(() => {
     if (transaction) {
+      setAmountStr(String(transaction.amount));
       setSplitBy(transaction.splitBy);
       setDescription(transaction.description);
     }
@@ -23,11 +26,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ transaction,
 
   if (!transaction) return null;
 
-  const effectiveAmount = transaction.amount / splitBy;
+  const parsedAmount = parseFloat(amountStr.replace(/,/g, ''));
+  const validAmount = !isNaN(parsedAmount) && parsedAmount > 0 ? parsedAmount : transaction.amount;
+  const effectiveAmount = validAmount / splitBy;
 
   const handleSave = () => {
     onUpdate({
       ...transaction,
+      amount: validAmount,
       splitBy,
       description,
     });
@@ -49,9 +55,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ transaction,
 
           <div className="text-center space-y-1 pt-2">
             <div className="text-sm font-medium text-slate-500 uppercase tracking-widest">{transaction.category}</div>
-            <div className="text-4xl font-black text-slate-800">${effectiveAmount.toFixed(2)}</div>
+            <div className="text-4xl font-black text-slate-800">
+              {transaction.isIncome ? '+' : ''}{formatCurrency(effectiveAmount, currency)}
+            </div>
             {splitBy > 1 && (
-              <div className="text-xs text-slate-400">Total: ${transaction.amount.toFixed(2)} split {splitBy} ways</div>
+              <div className="text-xs text-slate-400">
+                Total: {formatCurrency(validAmount, currency)} split {splitBy} ways
+              </div>
             )}
             <div className="text-xs text-slate-400 mt-1">
               {new Date(transaction.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
@@ -59,6 +69,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ transaction,
           </div>
 
           <div className="space-y-4">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 focus-within:border-orange-500 focus-within:bg-white transition-colors">
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">
+                Amount ({getCurrencySymbol(currency)})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={amountStr}
+                onChange={(e) => setAmountStr(e.target.value.replace(/[^0-9.]/g, ''))}
+                className="w-full bg-transparent outline-none text-slate-800 font-bold text-lg"
+              />
+            </div>
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 focus-within:border-orange-500 focus-within:bg-white transition-colors">
               <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-2">
                 <Users className="w-4 h-4" /> Split Bill With

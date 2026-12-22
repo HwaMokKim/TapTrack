@@ -7,6 +7,7 @@ export interface Transaction {
   splitBy: number;
   isFixed?: boolean; // If true, subtracts from monthly pool only (not daily limit)
   isIncome?: boolean; // If true, adds to the monthly pool and daily limit instead of subtracting
+  linkedBillId?: string; // Optional link to a preset FixedBill
 }
 
 export interface SavingsGoal {

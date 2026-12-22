@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Wallet, PieChart, ChevronRight, Plus, Trash2,
-  Smartphone, Apple, Zap
+  Smartphone, Apple, Zap, Star, CreditCard, CheckCircle2, ArrowRight, Sparkles
 } from 'lucide-react';
 import { UserSettings, FixedBill, formatCurrency } from '../types';
+import { BILL_ICON_OPTIONS, BillIconBadge } from '../lib/icons';
 
 interface SetupWizardProps {
   onComplete: (settings: Partial<UserSettings>, initialBills: FixedBill[]) => void;
@@ -30,15 +31,8 @@ const CURRENCIES = [
   { code: 'THB', label: 'THB (฿)' },
 ];
 
-// ── Bill emoji suggestions ────────────────────────────────────────────────────
-const BILL_PRESETS = [
-  { emoji: '🏠', name: 'Rent' },
-  { emoji: '⚡', name: 'Electricity' },
-  { emoji: '💧', name: 'Water' },
-  { emoji: '📱', name: 'Phone' },
-  { emoji: '🌐', name: 'Internet' },
-  { emoji: '🛡️', name: 'Insurance' },
-];
+// ── Bill presets (Lucide icon IDs) ────────────────────────────────────────────
+const BILL_PRESETS = BILL_ICON_OPTIONS.slice(0, 6).map(o => ({ iconId: o.id, name: o.label, Icon: o.icon, color: o.color }));
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 const STEP_LABELS = ['Income', 'Split', 'Bills', 'Quick Access', 'Done'];
@@ -221,15 +215,17 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <span className="text-2xl mt-0.5">⭐</span>
+                    <div className="w-9 h-9 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <Star className="w-4 h-4 fill-orange-500" />
+                    </div>
                     <div className="flex-1">
                       <p className="font-black text-slate-800">Recommended: 70 / 20 / 10</p>
                       <p className="text-xs text-slate-500 mt-1">The classic rule. Proven to build wealth without feeling restricted.</p>
                       <div className="mt-3 space-y-1.5">
                         {[
-                          { label: '💳 Spending & Needs', pct: 0.70, color: 'bg-orange-400' },
-                          { label: '🏦 Savings', pct: 0.20, color: 'bg-emerald-400' },
-                          { label: '📈 Investments', pct: 0.10, color: 'bg-violet-400' },
+                          { label: 'Spending & Needs', pct: 0.70, color: 'bg-orange-400' },
+                          { label: 'Savings', pct: 0.20, color: 'bg-emerald-400' },
+                          { label: 'Investments', pct: 0.10, color: 'bg-violet-400' },
                         ].map(row => (
                           <div key={row.label} className="flex items-center gap-2">
                             <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -255,7 +251,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <span className="text-2xl mt-0.5">💸</span>
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                      useRecommended === false ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}>
+                      <CreditCard className="w-4 h-4" />
+                    </div>
                     <div>
                       <p className={`font-black ${useRecommended === false ? 'text-white' : 'text-slate-800'}`}>All into Spending (100%)</p>
                       <p className={`text-xs mt-1 ${useRecommended === false ? 'text-slate-300' : 'text-slate-500'}`}>
@@ -303,7 +303,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                   {/* Visual bar */}
                   <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden mb-3">
                     <motion.div
-                      animate={{ width: `${Math.max(0, Math.min(100, ((spendingPool - billsTotal) / spendingPool) * 100))}%` }}
+                      animate={{ width: `${spendingPool > 0 ? Math.max(0, Math.min(100, ((spendingPool - billsTotal) / spendingPool) * 100)) : 0}%` }}
                       transition={{ type: 'spring', damping: 20, stiffness: 120 }}
                       className="h-full bg-orange-400 rounded-full"
                     />
@@ -329,19 +329,22 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
                 {/* Quick-add preset bill chips */}
                 <div className="flex flex-wrap gap-2">
-                  {BILL_PRESETS.map(p => (
-                    <button
-                      key={p.name}
-                      onClick={() => {
-                        const newBill: FixedBill = { id: Date.now().toString(), name: p.name, emoji: p.emoji, preset: 0 };
-                        setBills(prev => [...prev, newBill]);
-                        setEditingBillIdx(bills.length);
-                      }}
-                      className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-600 transition-colors"
-                    >
-                      <span>{p.emoji}</span> {p.name}
-                    </button>
-                  ))}
+                  {BILL_PRESETS.map(p => {
+                    const PIcon = p.Icon;
+                    return (
+                      <button
+                        key={p.name}
+                        onClick={() => {
+                          const newBill: FixedBill = { id: Date.now().toString(), name: p.name, emoji: p.iconId, preset: 0 };
+                          setBills(prev => [...prev, newBill]);
+                          setEditingBillIdx(bills.length);
+                        }}
+                        className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 hover:border-orange-300 hover:text-orange-600 transition-colors"
+                      >
+                        <PIcon className="w-3.5 h-3.5" style={{ color: p.color }} /> {p.name}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Bill list */}
@@ -358,31 +361,40 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                     >
                       {editingBillIdx === bi ? (
                         <div className="space-y-3">
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              value={bill.emoji}
-                              maxLength={2}
-                              onChange={e => {
-                                const updated = [...bills];
-                                updated[bi] = { ...updated[bi], emoji: e.target.value };
-                                setBills(updated);
-                              }}
-                              className="w-12 text-center text-xl bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-400"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Bill name (e.g. Rent)"
-                              value={bill.name}
-                              onChange={e => {
-                                const updated = [...bills];
-                                updated[bi] = { ...updated[bi], name: e.target.value };
-                                setBills(updated);
-                              }}
-                              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-orange-400"
-                              autoFocus
-                            />
+                          <div className="flex flex-wrap gap-1.5">
+                            {BILL_ICON_OPTIONS.map(opt => {
+                              const OptIcon = opt.icon;
+                              const active = bill.emoji === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = [...bills];
+                                    updated[bi] = { ...updated[bi], emoji: opt.id };
+                                    setBills(updated);
+                                  }}
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-all ${
+                                    active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 border-slate-200 text-slate-500'
+                                  }`}
+                                >
+                                  <OptIcon className="w-4 h-4" />
+                                </button>
+                              );
+                            })}
                           </div>
+                          <input
+                            type="text"
+                            placeholder="Bill name (e.g. Rent)"
+                            value={bill.name}
+                            onChange={e => {
+                              const updated = [...bills];
+                              updated[bi] = { ...updated[bi], name: e.target.value };
+                              setBills(updated);
+                            }}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 outline-none focus:border-orange-400"
+                            autoFocus
+                          />
                           <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl overflow-hidden focus-within:border-orange-400">
                             <span className="pl-3 pr-2 text-sm font-bold text-slate-400">{currency}</span>
                             <input
@@ -420,7 +432,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                       ) : (
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-violet-100 text-xl">{bill.emoji}</div>
+                            <BillIconBadge iconOrEmoji={bill.emoji} name={bill.name} size="md" />
                             <div>
                               <p className="font-bold text-slate-800 text-sm">{bill.name || 'Unnamed Bill'}</p>
                               <p className="text-xs text-violet-600 font-semibold">{formatCurrency(bill.preset, currency)} / mo</p>
@@ -439,7 +451,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
                   <button
                     onClick={() => {
-                      const newBill: FixedBill = { id: Date.now().toString(), name: '', emoji: '💸', preset: 0 };
+                      const newBill: FixedBill = { id: Date.now().toString(), name: '', emoji: 'receipt', preset: 0 };
                       setBills(prev => [...prev, newBill]);
                       setEditingBillIdx(bills.length);
                     }}
@@ -489,15 +501,15 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                   </div>
                   {os === 'ios' ? (
                     <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-600 space-y-1 leading-relaxed">
-                      <p>📲 Tap the <strong>Share button</strong> at the bottom of Safari</p>
-                      <p>📌 Scroll down and tap <strong>"Add to Home Screen"</strong></p>
-                      <p>✅ Tap <strong>Add</strong> — done!</p>
+                      <p>1. Tap the <strong>Share button</strong> at the bottom of Safari</p>
+                      <p>2. Scroll down and tap <strong>"Add to Home Screen"</strong></p>
+                      <p>3. Tap <strong>Add</strong> — done.</p>
                     </div>
                   ) : os === 'android' ? (
                     <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-600 space-y-1 leading-relaxed">
-                      <p>⋮ Tap the <strong>three-dot menu</strong> in Chrome</p>
-                      <p>📌 Tap <strong>"Add to Home Screen"</strong></p>
-                      <p>✅ Tap <strong>Add</strong> — done!</p>
+                      <p>1. Tap the <strong>three-dot menu</strong> in Chrome</p>
+                      <p>2. Tap <strong>"Add to Home Screen"</strong></p>
+                      <p>3. Tap <strong>Add</strong> — done.</p>
                     </div>
                   ) : (
                     <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-600 leading-relaxed">
@@ -512,7 +524,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                     <div className="w-9 h-9 bg-orange-500 rounded-xl flex items-center justify-center text-white font-black text-sm flex-shrink-0">2</div>
                     <div>
                       <p className="font-bold text-slate-800 text-sm">
-                        {os === 'ios' ? '⚡ Set Up Back Tap (iPhone)' : os === 'android' ? '⚡ Set Up Power Button Shortcut' : '⚡ Phone Shortcut Trick'}
+                        {os === 'ios' ? 'Set Up Back Tap (iPhone)' : os === 'android' ? 'Set Up Power Button Shortcut' : 'Phone Shortcut Trick'}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">Open TapTrack without even finding the icon.</p>
                     </div>
@@ -550,7 +562,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                 </div>
 
                 <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4 text-center">
-                  <p className="text-sm font-bold text-emerald-700">💡 The goal: Log expenses in under 3 seconds.</p>
+                  <p className="text-sm font-bold text-emerald-700">The goal: Log expenses in under 3 seconds.</p>
                   <p className="text-xs text-emerald-600 mt-1">The faster you can log, the better your data — and the more you'll actually use it!</p>
                 </div>
 
@@ -577,11 +589,11 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                 <div className="text-center space-y-2 pt-2">
                   <motion.div
                     initial={{ scale: 0 }}
-                    animate={{ scale: 1, rotate: [0, -10, 10, -5, 5, 0] }}
+                    animate={{ scale: 1 }}
                     transition={{ type: 'spring', stiffness: 200, delay: 0.1 }}
-                    className="text-6xl mb-2"
+                    className="w-16 h-16 mx-auto rounded-2xl bg-orange-100 text-orange-500 flex items-center justify-center mb-2"
                   >
-                    🎉
+                    <Sparkles className="w-8 h-8" />
                   </motion.div>
                   <h2 className="text-2xl font-black tracking-tight text-slate-800">You're all set!</h2>
                   <p className="text-slate-500 text-sm">Here's your personalised daily spending limit:</p>
@@ -620,7 +632,9 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
 
                 {bills.length > 0 && (
                   <div className="bg-violet-50 border border-violet-100 rounded-2xl p-4">
-                    <p className="text-xs font-bold text-violet-700 mb-1">✅ Bills Applied Immediately</p>
+                    <p className="text-xs font-bold text-violet-700 mb-1 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Bills Applied Immediately
+                    </p>
                     <p className="text-xs text-violet-600">
                       Your {bills.length} fixed bill{bills.length > 1 ? 's' : ''} ({formatCurrency(billsTotal, currency)}) have been logged and deducted from this month's spending pool.
                     </p>
@@ -631,7 +645,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
                   onClick={handleFinish}
                   className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-5 rounded-2xl flex items-center justify-center gap-2 transition-all shadow-2xl shadow-slate-300 text-lg"
                 >
-                  Start Tracking! 🚀
+                  Start Tracking <ArrowRight className="w-5 h-5" />
                 </button>
               </div>
             )}

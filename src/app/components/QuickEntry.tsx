@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Check, ChevronDown, Search, Plus, Users, FileText } from 'lucide-react';
+import {
+  X, Check, ChevronDown, Search, Plus, Users, FileText,
+  CreditCard, PiggyBank, TrendingUp, Zap, Info, Delete
+} from 'lucide-react';
 import { Transaction, FixedBill, FIXED_CATEGORIES, getCurrencySymbol, formatCurrency } from '../types';
+import { CategoryIconBadge, BillIconBadge } from '../lib/icons';
 
 interface QuickEntryProps {
   isOpen: boolean;
@@ -13,27 +17,30 @@ interface QuickEntryProps {
 
 interface Category {
   id: string;
-  emoji: string;
+  emoji?: string; // kept optional for backward compatibility with existing localStorage
   label: string;
 }
 
 const DEFAULT_CATEGORIES: Category[] = [
-  { id: 'Food',      emoji: '🍔', label: 'Food'      },
-  { id: 'Coffee',    emoji: '☕', label: 'Coffee'    },
-  { id: 'Transport', emoji: '🚌', label: 'Transport' },
-  { id: 'Ride',      emoji: '🚗', label: 'Ride'      },
-  { id: 'Shopping',  emoji: '🛍️', label: 'Shopping'  },
-  { id: 'Utility',   emoji: '⚡', label: 'Utility'   },
-  { id: 'Rent',      emoji: '🏠', label: 'Rent'      },
-  { id: 'Insurance', emoji: '🛡️', label: 'Insurance' },
-  { id: 'Health',    emoji: '💊', label: 'Health'    },
-  { id: 'Other',     emoji: 'ℹ️', label: 'Other'     },
+  { id: 'Food',      label: 'Food'      },
+  { id: 'Coffee',    label: 'Coffee'    },
+  { id: 'Transport', label: 'Transport' },
+  { id: 'Ride',      label: 'Ride'      },
+  { id: 'Shopping',  label: 'Shopping'  },
+  { id: 'Utility',   label: 'Utility'   },
+  { id: 'Rent',      label: 'Rent'      },
+  { id: 'Insurance', label: 'Insurance' },
+  { id: 'Health',    label: 'Health'    },
+  { id: 'Other',     label: 'Other'     },
 ];
 
 function loadCategories(): Category[] {
   try {
     const saved = localStorage.getItem('taptrack_categories');
-    if (saved) return JSON.parse(saved);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
   } catch {}
   return DEFAULT_CATEGORIES;
 }
@@ -48,6 +55,16 @@ function getLastCategory(): string {
 
 function setLastCategory(cat: string) {
   localStorage.setItem('taptrack_last_category', cat);
+}
+
+/** Moves a category to index 0 (most recently used) and persists */
+function promoteCategory(cats: Category[], catId: string): Category[] {
+  const idx = cats.findIndex(c => c.id === catId);
+  if (idx <= 0) return cats;
+  const item = cats[idx];
+  const updated = [item, ...cats.slice(0, idx), ...cats.slice(idx + 1)];
+  saveCategories(updated);
+  return updated;
 }
 
 /** Returns true for currencies that never use decimals and benefit from 00 key */
@@ -98,7 +115,6 @@ function getQuickChips(currency: string): { label: string; value: number }[] {
       { label: '+10万', value: 100000 },
     ];
   }
-  // Low-denomination currencies
   const sym = getCurrencySymbol(currency);
   return [
     { label: `+${sym}10`,  value: 10  },
@@ -106,6 +122,12 @@ function getQuickChips(currency: string): { label: string; value: number }[] {
     { label: `+${sym}100`, value: 100 },
   ];
 }
+
+const INCOME_BUCKETS: { id: 'Spending' | 'Savings' | 'Investment'; label: string; Icon: React.ElementType }[] = [
+  { id: 'Spending',   label: 'Spending',   Icon: CreditCard },
+  { id: 'Savings',    label: 'Savings',    Icon: PiggyBank  },
+  { id: 'Investment', label: 'Investment', Icon: TrendingUp },
+];
 
 export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave, currency, fixedBills = [] }) => {
   const [step, setStep] = useState<1 | 2>(1);
@@ -120,19 +142,11 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
   const [showAddCat, setShowAddCat] = useState(false);
   const [isIncome, setIsIncome] = useState(false);
   const [incomeAllocation, setIncomeAllocation] = useState<'Spending' | 'Savings' | 'Investment'>('Spending');
-  // Track which preset fixed bill this log is for (null = regular entry)
   const [linkedBillId, setLinkedBillId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const isHighDenom = isHighDenominationCurrency(currency);
   const quickChips = getQuickChips(currency);
-
-  /**
-   * chipInsertPlace: after tapping a chip of value C, the next digit typed
-   * fills at place C/10 (e.g. chip=10000 → place=1000 → pressing 5 adds
-   * 5×1000=5000; next digit fills place=100, etc.).
-   * null = normal append mode.
-   */
   const chipInsertPlace = useRef<number | null>(null);
 
   const delTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,7 +165,9 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
       setShowAddCat(false);
       setIsIncome(false);
       setIncomeAllocation('Spending');
-      setCategory(getLastCategory());
+      const last = getLastCategory();
+      setCategory(last);
+      setCategories(prev => promoteCategory(prev, last));
       setLinkedBillId(null);
       chipInsertPlace.current = null;
     }
@@ -165,22 +181,19 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
 
   const handleNumpad = (val: string) => {
     if (val === 'DEL') {
-      chipInsertPlace.current = null; // exit chip mode on backspace
+      chipInsertPlace.current = null;
       setAmountStr(prev => (prev.length > 1 ? prev.slice(0, -1) : '0'));
     } else if (val === '.') {
-      // Decimal only for non-high-denom currencies
       if (!isHighDenom && !amountStr.includes('.')) {
         chipInsertPlace.current = null;
         setAmountStr(prev => prev + '.');
       }
     } else if (val === '00') {
-      // Double-zero shortcut
       if (chipInsertPlace.current !== null) {
-        // In chip mode: skip 2 decimal places
         const place = chipInsertPlace.current;
         if (place >= 100) {
           const current = parseInt(amountStr.replace(/,/g, ''), 10) || 0;
-          setAmountStr(String(current)); // value unchanged, just advance position
+          setAmountStr(String(current));
           chipInsertPlace.current = place / 100 >= 1 ? place / 100 : null;
         } else {
           chipInsertPlace.current = null;
@@ -190,33 +203,27 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
       if (amountStr === '0') return;
       setAmountStr(prev => prev + '00');
     } else {
-      // Regular digit
       if (chipInsertPlace.current !== null) {
-        // Chip precision mode: place digit at chipInsertPlace
         const place = chipInsertPlace.current;
         const digit = parseInt(val, 10);
         const current = parseInt(amountStr.replace(/,/g, ''), 10) || 0;
         setAmountStr(String(current + digit * place));
-        // Advance to next lower position
         const nextPlace = place / 10;
         chipInsertPlace.current = nextPlace >= 1 ? nextPlace : null;
         return;
       }
-      // Normal append mode
       if (amountStr.includes('.') && amountStr.split('.')[1].length >= 2) return;
       setAmountStr(prev => prev === '0' ? val : prev + val);
     }
   };
 
-  /** Add a chip amount and enter positional-digit entry mode */
   const handleChipAdd = (chipValue: number) => {
-    const current = parseInt(amountStr.replace(/,/g, ''), 10) || 0;
-    setAmountStr(String(current + chipValue));
-    // Next digit fills at chipValue/10 (e.g. chip=10000 → place=1000)
+    const current = parseFloat(amountStr.replace(/,/g, '')) || 0;
+    const next = Math.round((current + chipValue) * 100) / 100;
+    setAmountStr(String(next));
     chipInsertPlace.current = chipValue / 10;
   };
 
-  // Format amountStr with commas for display
   const displayAmount = (() => {
     if (amountStr.includes('.')) {
       const [whole, dec] = amountStr.split('.');
@@ -227,10 +234,8 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
     return num.toLocaleString('en-US');
   })();
 
-  // KRW/JPY helper unit text shown below the amount
   const unitHelperText = isHighDenom ? getUnitHelperText(amountStr, currency) : '';
 
-  // Dynamic font size thresholds — wider for high-denom currencies
   const amountFontClass = (() => {
     const len = displayAmount.length;
     if (len > 12) return 'text-2xl';
@@ -241,26 +246,44 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
 
   const handleSave = () => {
     const amount = parseFloat(amountStr);
-    if (amount <= 0) return;
-    if (!isIncome) setLastCategory(category);
+    if (!(amount > 0)) return;
+    if (!isIncome) {
+      setLastCategory(category);
+      setCategories(prev => promoteCategory(prev, category));
+    }
     const cat = isIncome ? `Income:${incomeAllocation}` : category;
     onSave({ amount, category: cat, splitBy, description, isIncome, linkedBillId: linkedBillId ?? undefined });
     onClose();
   };
 
-  const handleCategorySelect = (cat: string) => {
-    setCategory(cat);
+  const handleCategorySelect = (catId: string) => {
+    setCategory(catId);
+    setLinkedBillId(null);
+    setCategories(prev => promoteCategory(prev, catId));
     setShowCategoryPicker(false);
     setCatSearch('');
   };
 
   const handleAddCategory = () => {
-    if (!newCatLabel.trim()) return;
-    const newCat: Category = { id: newCatLabel.trim(), emoji: '✨', label: newCatLabel.trim() };
-    const updated = [...categories, newCat];
+    const trimmed = newCatLabel.trim();
+    if (!trimmed) return;
+    // Prevent duplicates — if it exists, just promote it to the top
+    const existing = categories.find(c => c.id.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      handleCategorySelect(existing.id);
+      setNewCatLabel('');
+      setShowAddCat(false);
+      return;
+    }
+    const newCat: Category = { id: trimmed, label: trimmed };
+    // Prepend to the TOP of the list so new categories are immediately visible at the top
+    const updated = [newCat, ...categories];
     setCategories(updated);
     saveCategories(updated);
-    handleCategorySelect(newCat.id);
+    setCategory(newCat.id);
+    setLinkedBillId(null);
+    setShowCategoryPicker(false);
+    setCatSearch('');
     setNewCatLabel('');
     setShowAddCat(false);
   };
@@ -270,10 +293,11 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
     c.label.toLowerCase().includes(catSearch.toLowerCase())
   );
   const isFixed = FIXED_CATEGORIES.has(category);
-  const effectiveAmount = splitBy > 1 ? parseFloat(amountStr) / splitBy : parseFloat(amountStr);
-
-  // Numpad keys — swap . for 00 on high-denomination currencies
+  const effectiveAmount = splitBy > 1 ? (parseFloat(amountStr) || 0) / splitBy : (parseFloat(amountStr) || 0);
   const numpadKeys = [1, 2, 3, 4, 5, 6, 7, 8, 9, isHighDenom ? '00' : '.', 0, 'DEL'];
+
+  // Top 5 most-recent categories for 1-tap selection right in Step 1
+  const topCategories = categories.slice(0, 5);
 
   return (
     <AnimatePresence>
@@ -286,23 +310,23 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
       >
         {/* ── Header ── */}
         <header className="flex justify-between items-center px-5 pt-5 pb-3 flex-shrink-0">
-          <button onClick={onClose} className="p-2 -ml-2 rounded-full hover:bg-slate-100 text-slate-400">
+          <button onClick={onClose} className="p-2 -ml-2 rounded-full hover:bg-slate-100 text-slate-400 transition-colors">
             <X className="w-5 h-5" />
           </button>
-          
-          <div className="flex bg-slate-100/80 rounded-lg p-1 shadow-inner">
+
+          <div className="flex bg-slate-100 rounded-xl p-1">
             <button
               onClick={() => setIsIncome(false)}
-              className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
-                !isIncome ? 'bg-white shadow text-slate-800 scale-100' : 'text-slate-400 scale-95 hover:text-slate-600'
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                !isIncome ? 'bg-white shadow-sm text-slate-800' : 'text-slate-400 hover:text-slate-600'
               }`}
             >
               Expense
             </button>
             <button
               onClick={() => setIsIncome(true)}
-              className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
-                isIncome ? 'bg-emerald-500 shadow-sm text-white scale-100' : 'text-slate-400 scale-95 hover:text-emerald-600'
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                isIncome ? 'bg-emerald-500 shadow-sm text-white' : 'text-slate-400 hover:text-emerald-600'
               }`}
             >
               Income
@@ -312,11 +336,11 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
           <div className="w-9" />
         </header>
 
-        {/* ── Fixed Bills Quick-Select (shown above category picker when bills exist) ── */}
+        {/* ── Fixed Bills Quick-Select ── */}
         {step === 1 && !isIncome && fixedBills.length > 0 && (
-          <div className="px-5 pt-3 pb-1 flex-shrink-0">
+          <div className="px-5 pt-2 pb-1 flex-shrink-0">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">Your Bills</p>
-            <div className="flex gap-2 flex-wrap">
+            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
               {fixedBills.map(bill => {
                 const isLinked = linkedBillId === bill.id;
                 return (
@@ -325,30 +349,27 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
                     whileTap={{ scale: 0.95 }}
                     onClick={() => {
                       if (isLinked) {
-                        // Deselect
                         setLinkedBillId(null);
                         setCategory(getLastCategory());
                       } else {
                         setLinkedBillId(bill.id);
-                        // Set category to Utility (fixed) so it registers as a fixed bill
                         setCategory('Utility');
                         setDescription(bill.name);
                       }
                     }}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`flex-shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
                       isLinked
-                        ? 'bg-violet-500 text-white shadow-md ring-2 ring-violet-300'
-                        : 'bg-violet-50 text-violet-700 border border-violet-100 hover:bg-violet-100'
+                        ? 'bg-violet-600 text-white shadow-md ring-2 ring-violet-200'
+                        : 'bg-violet-50/80 text-violet-700 border border-violet-100 hover:bg-violet-100'
                     }`}
                   >
-                    <span>{bill.emoji}</span>
+                    <BillIconBadge iconOrEmoji={bill.emoji} name={bill.name} size="sm" inverted={isLinked} />
                     <span>{bill.name}</span>
-                    {isLinked && <span className="text-[9px] bg-white/20 px-1 py-0.5 rounded-full">LINKED ✓</span>}
+                    {isLinked && <Check className="w-3.5 h-3.5" />}
                   </motion.button>
                 );
               })}
             </div>
-            {/* Explainer text when a bill is linked */}
             {linkedBillId && (() => {
               const bill = fixedBills.find(b => b.id === linkedBillId);
               if (!bill || !bill.preset) return null;
@@ -356,12 +377,11 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
                 <motion.div
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="mt-2 bg-violet-50 border border-violet-100 rounded-xl px-3 py-2"
+                  className="mt-2 bg-violet-50 border border-violet-100 rounded-xl px-3 py-2 flex items-start gap-2"
                 >
+                  <Info className="w-3.5 h-3.5 text-violet-500 mt-0.5 flex-shrink-0" />
                   <p className="text-[11px] text-violet-700 leading-relaxed">
-                    💡 Your preset is <strong>{formatCurrency(bill.preset, currency)}</strong>.
-                    Pay less → the difference goes into savings 🏦.
-                    Pay more → the extra is covered from savings.
+                    Preset: <strong>{formatCurrency(bill.preset, currency)}</strong>. Pay less to boost savings; pay more and the difference comes from savings.
                   </p>
                 </motion.div>
               );
@@ -371,61 +391,93 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
 
         {step === 1 && (
           <>
+            {/* ── Top Recent Categories Strip (1-tap access, newest & most recent at top/front) ── */}
+            {!isIncome && (
+              <div className="px-5 pt-2 flex-shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                  {topCategories.map(cat => {
+                    const isSelected = category === cat.id && !linkedBillId;
+                    return (
+                      <button
+                        key={cat.id}
+                        onClick={() => handleCategorySelect(cat.id)}
+                        className={`flex-shrink-0 flex items-center gap-1.5 pl-1.5 pr-3 py-1.5 rounded-full text-xs font-semibold transition-all border ${
+                          isSelected
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                            : 'bg-slate-50 text-slate-600 border-slate-200/70 hover:bg-slate-100'
+                        }`}
+                      >
+                        <CategoryIconBadge category={cat.id} size="xs" inverted={isSelected} />
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    onClick={() => setShowCategoryPicker(true)}
+                    className="flex-shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-orange-50 text-orange-600 border border-orange-100 hover:bg-orange-100 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>All / New</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* ── Spacer ── */}
             <div className="flex-1" />
 
-            {/* ── Category + Amount Row (overflow-safe) ── */}
-            <div className="flex items-center justify-between px-5 pb-2 flex-shrink-0 gap-2">
-              {/* Left: category selector — truncates gracefully */}
+            {/* ── Category + Amount Row ── */}
+            <div className="flex items-center justify-between px-5 pb-3 flex-shrink-0 gap-2">
               <div className="min-w-0 flex-shrink">
                 {!isIncome ? (
                   <button
                     onClick={() => setShowCategoryPicker(true)}
-                    className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 transition-colors max-w-full ${
-                      isFixed ? 'bg-violet-100' : 'bg-slate-100 hover:bg-slate-200'
+                    className={`flex items-center gap-2 rounded-2xl pl-2 pr-3.5 py-2 transition-colors max-w-full border ${
+                      isFixed
+                        ? 'bg-violet-50 border-violet-200'
+                        : 'bg-slate-50 border-slate-200/70 hover:bg-slate-100'
                     }`}
                   >
-                    <span className="text-xl flex-shrink-0">{currentCat.emoji}</span>
+                    <CategoryIconBadge category={currentCat.id} size="sm" />
                     <span className={`font-bold text-sm truncate ${isFixed ? 'text-violet-700' : 'text-slate-800'}`}>
                       {currentCat.label}
                     </span>
                     {isFixed && (
-                      <span className="text-[10px] font-bold text-violet-500 bg-violet-200 px-1.5 py-0.5 rounded-full flex-shrink-0">FIXED</span>
+                      <span className="text-[9px] font-bold text-violet-600 bg-violet-100 px-1.5 py-0.5 rounded-full flex-shrink-0">FIXED</span>
                     )}
                     <ChevronDown className={`w-4 h-4 flex-shrink-0 ${isFixed ? 'text-violet-400' : 'text-slate-400'}`} />
                   </button>
                 ) : (
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    {(['Spending', 'Savings', 'Investment'] as const).map(bucket => (
+                    {INCOME_BUCKETS.map(({ id, label, Icon }) => (
                       <button
-                        key={bucket}
-                        onClick={() => setIncomeAllocation(bucket)}
-                        className={`px-3 py-2 rounded-xl text-[11px] font-black transition-all ${
-                          incomeAllocation === bucket
-                            ? 'bg-emerald-500 text-white shadow-sm scale-105'
+                        key={id}
+                        onClick={() => setIncomeAllocation(id)}
+                        className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold transition-all ${
+                          incomeAllocation === id
+                            ? 'bg-emerald-500 text-white shadow-sm'
                             : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                         }`}
                       >
-                        {bucket === 'Spending' ? '💳' : bucket === 'Savings' ? '🏦' : '📈'} {bucket}
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
                 )}
               </div>
 
-              {/* Right: amount display — never shrinks, always readable */}
               <div className="flex-shrink-0 pl-2 text-right">
                 <div className="flex items-baseline gap-1 justify-end">
                   <span className={`text-lg font-semibold ${isIncome ? 'text-emerald-400' : 'text-slate-400'}`}>
                     {getCurrencySymbol(currency)}
                   </span>
                   <span className={`font-black tabular-nums tracking-tighter leading-none ${
-                    isIncome ? 'text-emerald-500' : 'text-slate-800'
+                    isIncome ? 'text-emerald-500' : 'text-slate-900'
                   } ${amountFontClass}`}>
                     {displayAmount}
                   </span>
                 </div>
-                {/* KRW/JPY unit helper — softly formatted */}
                 <AnimatePresence>
                   {unitHelperText && (
                     <motion.p
@@ -443,16 +495,16 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
             </div>
 
             {/* ── Quick-Add Chips ── */}
-            <div className="px-4 pb-2 flex gap-2 flex-shrink-0">
+            <div className="px-4 pb-2.5 flex gap-2 flex-shrink-0">
               {quickChips.map(chip => (
                 <motion.button
                   key={chip.label}
-                  whileTap={{ scale: 0.92 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => handleChipAdd(chip.value)}
-                  className={`flex-1 py-2 rounded-xl text-sm font-black transition-colors ${
+                  className={`flex-1 py-2 rounded-xl text-sm font-bold transition-colors border ${
                     isIncome
-                      ? 'bg-emerald-50 text-emerald-600 active:bg-emerald-100'
-                      : 'bg-orange-50 text-orange-600 active:bg-orange-100'
+                      ? 'bg-emerald-50/70 border-emerald-100 text-emerald-700 active:bg-emerald-100'
+                      : 'bg-orange-50/70 border-orange-100 text-orange-600 active:bg-orange-100'
                   }`}
                 >
                   {chip.label}
@@ -462,20 +514,20 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
 
             {/* ── Numpad ── */}
             <div className="px-4 flex-shrink-0">
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 {numpadKeys.map((btn, idx) => (
                   <motion.button
                     key={`${btn}-${idx}`}
-                    whileTap={{ scale: 0.9, backgroundColor: isIncome ? '#d1fae5' : '#e2e8f0' }}
+                    whileTap={{ scale: 0.92, backgroundColor: isIncome ? '#d1fae5' : '#e2e8f0' }}
                     onClick={() => { if (btn !== 'DEL') handleNumpad(btn.toString()); }}
                     onPointerDown={() => {
                       if (btn === 'DEL') {
                         setIsHoldingDel(true);
                         delTimerRef.current = setTimeout(() => {
-                           setAmountStr('0');
-                           chipInsertPlace.current = null;
-                           if ('vibrate' in navigator) navigator.vibrate(50);
-                           setIsHoldingDel(false);
+                          setAmountStr('0');
+                          chipInsertPlace.current = null;
+                          if ('vibrate' in navigator) navigator.vibrate(50);
+                          setIsHoldingDel(false);
                         }, 600);
                       }
                     }}
@@ -495,20 +547,22 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
                       }
                     }}
                     className={`h-14 text-2xl font-bold rounded-2xl transition-colors select-none flex items-center justify-center ${
-                      btn === 'DEL' && isHoldingDel ? 'bg-red-100 text-red-600' : 'bg-slate-50 ' + (isIncome ? 'text-emerald-700 active:bg-emerald-100' : 'text-slate-800 active:bg-slate-200')
+                      btn === 'DEL' && isHoldingDel
+                        ? 'bg-red-100 text-red-600'
+                        : 'bg-slate-50 border border-slate-100 ' + (isIncome ? 'text-emerald-700 active:bg-emerald-100' : 'text-slate-800 active:bg-slate-200')
                     } ${btn === '00' ? 'text-xl' : ''}`}
                   >
-                    {btn === 'DEL' ? '⌫' : btn}
+                    {btn === 'DEL' ? <Delete className="w-5 h-5" /> : btn}
                   </motion.button>
                 ))}
               </div>
             </div>
 
             {/* ── Action Row ── */}
-            <div className="flex gap-3 px-4 pt-4 pb-6 flex-shrink-0">
+            <div className="flex gap-3 px-4 pt-3.5 pb-6 flex-shrink-0">
               <button
                 onClick={() => { if (parseFloat(amountStr) > 0) setStep(2); }}
-                disabled={parseFloat(amountStr) === 0}
+                disabled={!(parseFloat(amountStr) > 0)}
                 className="flex-shrink-0 bg-slate-100 disabled:opacity-40 text-slate-600 font-semibold px-5 py-4 rounded-2xl text-sm whitespace-nowrap"
               >
                 + More options
@@ -516,8 +570,8 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
               <motion.button
                 whileTap={{ scale: 0.97 }}
                 onClick={handleSave}
-                disabled={parseFloat(amountStr) === 0}
-                className={`flex-1 text-white font-bold py-4 rounded-2xl shadow-xl flex items-center justify-center gap-2 ${
+                disabled={!(parseFloat(amountStr) > 0)}
+                className={`flex-1 text-white font-bold py-4 rounded-2xl shadow-lg flex items-center justify-center gap-2 ${
                   isIncome ? 'bg-emerald-500 disabled:bg-emerald-300' : 'bg-slate-900 disabled:bg-slate-300'
                 }`}
               >
@@ -535,11 +589,11 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
           >
             <div className="text-center py-5">
               <p className="text-base font-bold text-slate-400">
-                Total: <span className="text-slate-800 text-2xl font-black">{getCurrencySymbol(currency)}{parseInt(amountStr).toLocaleString('en-US')}{amountStr.includes('.') ? '.' + amountStr.split('.')[1] : ''}</span>
+                Total: <span className="text-slate-800 text-2xl font-black">{formatCurrency(parseFloat(amountStr) || 0, currency)}</span>
               </p>
               {isFixed && (
-                <p className="text-xs text-violet-500 font-semibold mt-1">
-                  ⚡ Fixed bill — won't affect your daily spending limit
+                <p className="inline-flex items-center gap-1 text-xs text-violet-600 font-semibold mt-1.5 bg-violet-50 px-3 py-1 rounded-full">
+                  <Zap className="w-3.5 h-3.5" /> Fixed bill — won't affect your daily spending limit
                 </p>
               )}
             </div>
@@ -562,7 +616,7 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
                 </div>
                 {splitBy > 1 && (
                   <p className="text-xs text-orange-500 font-semibold mt-2 text-right">
-                    Your share: ${effectiveAmount.toFixed(2)}
+                    Your share: {formatCurrency(effectiveAmount || 0, currency)}
                   </p>
                 )}
               </div>
@@ -604,23 +658,53 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
             <>
               <motion.div
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                className="absolute inset-0 bg-slate-900/40 z-10"
+                className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px] z-10"
                 onClick={() => { setShowCategoryPicker(false); setCatSearch(''); setShowAddCat(false); }}
               />
               <motion.div
                 initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
                 transition={{ type: 'spring', damping: 30, stiffness: 350 }}
-                className="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl z-20 max-h-[80%] flex flex-col shadow-2xl"
+                className="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl z-20 max-h-[82%] flex flex-col shadow-2xl"
               >
-                <div className="px-5 pt-5 pb-3 flex-shrink-0">
-                  <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
-                  <h3 className="font-black text-slate-800 text-base mb-3">Select Category</h3>
+                <div className="px-5 pt-4 pb-3 flex-shrink-0 border-b border-slate-100">
+                  <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-3.5" />
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="font-black text-slate-800 text-base">Select Category</h3>
+                    <button
+                      onClick={() => setShowAddCat(v => !v)}
+                      className="flex items-center gap-1 text-xs font-bold text-orange-600 bg-orange-50 hover:bg-orange-100 px-3 py-1.5 rounded-full transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> New
+                    </button>
+                  </div>
+
+                  {/* Inline Add Custom Category right at the TOP */}
+                  {showAddCat && (
+                    <div className="flex items-center gap-2 mb-3">
+                      <input
+                        type="text"
+                        placeholder="New category name (added to top)..."
+                        value={newCatLabel}
+                        onChange={e => setNewCatLabel(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleAddCategory()}
+                        className="flex-1 bg-slate-50 border border-orange-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-orange-400"
+                        autoFocus
+                      />
+                      <button
+                        onClick={handleAddCategory}
+                        className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold transition-colors"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2.5">
                     <Search className="w-4 h-4 text-slate-400 flex-shrink-0" />
                     <input
                       ref={searchRef}
                       type="text"
-                      placeholder="Search or add category..."
+                      placeholder="Search categories..."
                       value={catSearch}
                       onChange={e => setCatSearch(e.target.value)}
                       className="flex-1 bg-transparent outline-none text-slate-700 text-sm"
@@ -628,54 +712,56 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({ isOpen, onClose, onSave,
                   </div>
                 </div>
 
-                <div className="overflow-y-auto px-5 pb-8 space-y-1.5">
-                  {filteredCats.map(cat => {
+                <div className="overflow-y-auto px-5 py-3 pb-8 space-y-1.5">
+                  {filteredCats.map((cat, idx) => {
                     const isFixedCat = FIXED_CATEGORIES.has(cat.id);
+                    const isSelected = category === cat.id;
                     return (
                       <motion.button
                         key={cat.id}
                         whileTap={{ scale: 0.98 }}
                         onClick={() => handleCategorySelect(cat.id)}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all ${
-                          category === cat.id
-                            ? 'bg-orange-500 text-white shadow-md'
+                        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl transition-all ${
+                          isSelected
+                            ? 'bg-slate-900 text-white shadow-md'
                             : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        <span className="text-xl">{cat.emoji}</span>
+                        <CategoryIconBadge category={cat.id} size="sm" inverted={isSelected} />
                         <span className="font-semibold text-sm flex-1 text-left">{cat.label}</span>
+                        {idx === 0 && !catSearch && (
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                            isSelected ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-600'
+                          }`}>RECENT</span>
+                        )}
                         {isFixedCat && (
                           <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                            category === cat.id ? 'bg-white/20 text-white' : 'bg-violet-100 text-violet-600'
+                            isSelected ? 'bg-white/20 text-white' : 'bg-violet-100 text-violet-600'
                           }`}>FIXED</span>
                         )}
-                        {category === cat.id && <Check className="w-4 h-4 flex-shrink-0" />}
+                        {isSelected && <Check className="w-4 h-4 flex-shrink-0" />}
                       </motion.button>
                     );
                   })}
 
-                  {!showAddCat ? (
+                  {filteredCats.length === 0 && catSearch.trim() && (
                     <button
-                      onClick={() => setShowAddCat(true)}
-                      className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl border-2 border-dashed border-slate-200 text-slate-400 hover:border-orange-300 hover:text-orange-500 transition-colors mt-2"
+                      onClick={() => {
+                        setNewCatLabel(catSearch.trim());
+                        const trimmed = catSearch.trim();
+                        const newCat: Category = { id: trimmed, label: trimmed };
+                        const updated = [newCat, ...categories];
+                        setCategories(updated);
+                        saveCategories(updated);
+                        setCategory(newCat.id);
+                        setLinkedBillId(null);
+                        setShowCategoryPicker(false);
+                        setCatSearch('');
+                      }}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl bg-orange-50 text-orange-600 font-bold text-sm hover:bg-orange-100 transition-colors"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span className="text-sm font-semibold">Add custom category</span>
+                      <Plus className="w-4 h-4" /> Create "{catSearch.trim()}" at top
                     </button>
-                  ) : (
-                    <div className="flex items-center gap-2 mt-2">
-                      <input
-                        type="text"
-                        placeholder="Category name..."
-                        value={newCatLabel}
-                        onChange={e => setNewCatLabel(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && handleAddCategory()}
-                        className="flex-1 bg-slate-100 rounded-xl px-4 py-2.5 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-orange-400"
-                        autoFocus
-                      />
-                      <button onClick={handleAddCategory}
-                        className="bg-orange-500 text-white px-4 py-2.5 rounded-xl text-sm font-bold">Add</button>
-                    </div>
                   )}
                 </div>
               </motion.div>

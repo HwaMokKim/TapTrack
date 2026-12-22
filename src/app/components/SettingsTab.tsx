@@ -1,8 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Download, Target, Lock, ChevronRight, TrendingUp, Archive, RotateCcw, CheckCircle2, Plus, Trash2 } from 'lucide-react';
-import { Transaction, UserSettings, FixedBill, formatCurrency } from '../types';
-import { format, addMonths, differenceInMonths, parseISO, formatISO } from 'date-fns';
+import {
+  Download, Target, ChevronRight, TrendingUp, Archive, RotateCcw,
+  CheckCircle2, Trash2, CreditCard, PiggyBank, AlertTriangle, Star,
+  Calendar, Sliders, FileJson
+} from 'lucide-react';
+import { Transaction, UserSettings, FixedBill, FIXED_CATEGORIES, formatCurrency } from '../types';
+import { format, differenceInMonths, parseISO, formatISO, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
+import { BILL_ICON_OPTIONS, BillIconBadge } from '../lib/icons';
 
 interface SettingsTabProps {
   settings: UserSettings;
@@ -215,10 +220,10 @@ function BudgetInputs({ settings, onUpdateSettings, setHasError, income }: {
   };
 
   const effectiveIncome = income ?? settings.income;
-  const rows: { key: 'needs' | 'savings' | 'invest'; label: string; emoji: string; val: number; color: string; accent: string }[] = [
-    { key: 'needs',   label: 'Spending',    emoji: '💳', val: localNeeds,   color: '#f97316', accent: 'accent-orange-500' },
-    { key: 'savings', label: 'Savings',     emoji: '🏦', val: localSavings, color: '#10b981', accent: 'accent-emerald-500' },
-    { key: 'invest',  label: 'Investments', emoji: '📈', val: localInvest,  color: '#8b5cf6', accent: 'accent-violet-500' },
+  const rows: { key: 'needs' | 'savings' | 'invest'; label: string; Icon: React.ElementType; val: number; color: string; accent: string }[] = [
+    { key: 'needs',   label: 'Spending',    Icon: CreditCard, val: localNeeds,   color: '#f97316', accent: 'accent-orange-500' },
+    { key: 'savings', label: 'Savings',     Icon: PiggyBank,  val: localSavings, color: '#10b981', accent: 'accent-emerald-500' },
+    { key: 'invest',  label: 'Investments', Icon: TrendingUp, val: localInvest,  color: '#8b5cf6', accent: 'accent-violet-500' },
   ];
 
   // sponge = the field that is neither prevFieldRef (locked) nor the field being actively edited
@@ -234,8 +239,10 @@ function BudgetInputs({ settings, onUpdateSettings, setHasError, income }: {
       {rows.map(row => (
         <div key={row.key}>
           <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base flex-shrink-0">{row.emoji}</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0" style={{ backgroundColor: `${row.color}18` }}>
+                <row.Icon className="w-4 h-4" style={{ color: row.color }} />
+              </div>
               <div className="flex flex-col min-w-0">
                 <span className="text-sm font-semibold text-slate-700 leading-tight">{row.label}</span>
                 {effectiveIncome > 0 && (
@@ -278,7 +285,9 @@ function BudgetInputs({ settings, onUpdateSettings, setHasError, income }: {
               style={{ background: `linear-gradient(to right, ${row.color} ${row.val}%, #f1f5f9 ${row.val}%)` }}
             />
             {precisionField === row.key && (
-              <p className="text-[10px] text-slate-400 mt-0.5 text-right font-semibold">❤️‍🔥 Precision — any %</p>
+              <p className="text-[10px] text-orange-500 mt-0.5 text-right font-semibold flex items-center justify-end gap-1">
+                <Sliders className="w-3 h-3" /> Precision mode (1% steps)
+              </p>
             )}
           </div>
         </div>
@@ -288,7 +297,7 @@ function BudgetInputs({ settings, onUpdateSettings, setHasError, income }: {
         {hasError && (
           <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
             <p className="text-xs font-bold text-red-500 bg-red-50 px-3 py-2 rounded-lg flex items-center gap-2">
-              <span className="text-base">⚠️</span> Total is {sum}% — must equal exactly 100%
+              <AlertTriangle className="w-4 h-4 flex-shrink-0" /> Total is {sum}% — must equal exactly 100%
             </p>
           </motion.div>
         )}
@@ -310,22 +319,83 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
   const [transferPromptGoalId, setTransferPromptGoalId] = useState<string | null>(null);
 
   const handleExport = () => {
-    const headers = ['Date', 'Time', 'Category', 'Amount', 'Split By', 'Effective Amount', 'Is Fixed Bill', 'Description'];
-    const rows = transactions.map(t => {
+    const csvEscape = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Date', 'Time', 'Type', 'Category', 'Amount', 'Split By',
+      'Effective Amount', 'Currency', 'Is Fixed Bill', 'Description',
+    ];
+
+    const now = new Date();
+    const monthStart = startOfMonth(now);
+    const monthEnd = endOfMonth(now);
+    const thisMonthTxns = transactions.filter(t =>
+      isWithinInterval(new Date(t.date), { start: monthStart, end: monthEnd })
+    );
+
+    // 1. All logged transactions (expenses, income, and fixed bills/utilities)
+    const txnRows = transactions.map(t => {
       const d = new Date(t.date);
+      const split = t.splitBy || 1;
+      const isFixedBill = !t.isIncome && (FIXED_CATEGORIES.has(t.category) || !!t.isFixed);
+      const typeLabel = t.isIncome ? 'Income' : isFixedBill ? 'Fixed Bill' : 'Expense';
       return [
-        format(d, 'yyyy-MM-dd'), format(d, 'HH:mm:ss'), t.category,
-        t.amount.toFixed(2), t.splitBy.toString(),
-        (t.amount / t.splitBy).toFixed(2),
-        t.isFixed ? 'Yes' : 'No',
-        `"${(t.description || '').replace(/"/g, '""')}"`,
+        format(d, 'yyyy-MM-dd'),
+        format(d, 'HH:mm:ss'),
+        csvEscape(typeLabel),
+        csvEscape(t.category),
+        t.amount.toFixed(2),
+        split.toString(),
+        (t.amount / split).toFixed(2),
+        settings.currency,
+        isFixedBill ? 'Yes' : 'No',
+        csvEscape(t.description || ''),
       ];
     });
-    const csv = [headers, ...rows].map(r => r.join(',')).join('\n');
+
+    // 2. Also include any preset Fixed Bills that were auto-deducted this month but not manually logged yet
+    const presetRows = (settings.fixedBills ?? [])
+      .filter(bill => bill.preset > 0)
+      .filter(bill => !thisMonthTxns.some(t =>
+        !t.isIncome && (
+          t.linkedBillId === bill.id ||
+          ((FIXED_CATEGORIES.has(t.category) || t.isFixed) &&
+            (t.description || '').trim().toLowerCase() === bill.name.trim().toLowerCase())
+        )
+      ))
+      .map(bill => {
+        const matchedCat = FIXED_CATEGORIES.has(bill.name) ? bill.name : 'Utility';
+        return [
+          format(monthStart, 'yyyy-MM-dd'),
+          '00:00:00',
+          csvEscape('Fixed Bill (Preset)'),
+          csvEscape(matchedCat),
+          bill.preset.toFixed(2),
+          '1',
+          bill.preset.toFixed(2),
+          settings.currency,
+          'Yes',
+          csvEscape(`${bill.name || 'Fixed Bill'} (Monthly Preset)`),
+        ];
+      });
+
+    const csv = [headers, ...txnRows, ...presetRows].map(r => r.join(',')).join('\n');
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url;
-    a.download = `taptrack_${format(new Date(), 'yyyy-MM-dd')}.csv`;
+    a.download = `taptrack_${format(now, 'yyyy-MM-dd')}.csv`;
+    a.click(); URL.revokeObjectURL(url);
+  };
+
+  const handleBackupJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      settings,
+      transactions,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url;
+    a.download = `taptrack_backup_${format(new Date(), 'yyyy-MM-dd')}.json`;
     a.click(); URL.revokeObjectURL(url);
   };
 
@@ -344,13 +414,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
 
   const confirmTransfer = () => {
     if (transferPromptGoalId) {
-      const goals = [...(settings.savingsGoals || [])];
-      const unallocated = settings.totalSaved; // In TapTrack, totalSaved floats globally for some designs, but we'll add it straight in.
-      const targetIdx = goals.findIndex(g => g.id === transferPromptGoalId);
-      if (targetIdx >= 0) {
-        goals[targetIdx].savedSoFar += unallocated;
-        onUpdateSettings({ savingsGoals: goals, totalSaved: 0 });
-      }
+      const unallocated = settings.totalSaved;
+      const goals = (settings.savingsGoals || []).map(g =>
+        g.id === transferPromptGoalId
+          ? { ...g, savedSoFar: g.savedSoFar + unallocated }
+          : g
+      );
+      onUpdateSettings({ savingsGoals: goals, totalSaved: 0 });
     }
     setTransferPromptGoalId(null);
   };
@@ -360,21 +430,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
   };
 
   const savingsMonthly = settings.income * settings.savingsRatio;
-  const goalAmount = settings.savingsGoalAmount || 0;
-  const goalDate = settings.savingsGoalDate ? parseISO(settings.savingsGoalDate) : null;
-
-  let goalSummary = '';
-  if (goalAmount > 0 && savingsMonthly > 0) {
-    if (goalDate) {
-      const monthsLeft = Math.max(1, differenceInMonths(goalDate, new Date()));
-      const perMonth = goalAmount / monthsLeft;
-      goalSummary = `Save $${perMonth.toFixed(0)}/mo to reach "${settings.savingsGoalName || 'goal'}" by ${format(goalDate, 'MMM yyyy')}`;
-    } else {
-      const months = Math.ceil(goalAmount / savingsMonthly);
-      const reachDate = addMonths(new Date(), months);
-      goalSummary = `At $${savingsMonthly.toFixed(0)}/mo, you'll reach your goal by ${format(reachDate, 'MMM yyyy')} (${months} months)`;
-    }
-  }
 
   return (
     <div className="flex flex-col bg-slate-50 min-h-full">
@@ -428,6 +483,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                     <option value="GBP">GBP (£)</option>
                     <option value="KRW">KRW (₩)</option>
                     <option value="JPY">JPY (¥)</option>
+                    <option value="MYR">MYR (RM)</option>
+                    <option value="THB">THB (฿)</option>
                   </select>
                 </div>
               </div>
@@ -461,7 +518,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
         <div className="bg-white rounded-2xl border border-slate-100 shadow-sm">
           <div className="px-5 pt-4 pb-3 border-b border-slate-50 flex items-center justify-between">
             <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Savings Goals</h2>
-            {(settings.savingsGoals?.length ?? 0) < 3 && (
+            {(settings.savingsGoals ?? []).filter(g => !g.archivedAt).length < 3 && (
               <button
                 onClick={() => {
                   const newId = Date.now().toString();
@@ -479,7 +536,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
             {/* Only show non-archived active goals here */}
             {(settings.savingsGoals?.length ?? 0) === 0 && (
               <p className="text-xs text-slate-400 text-center py-2">
-                No goals yet. Tap "+ Add Goal" to save for something you love! 🎯
+                No goals yet. Tap "+ Add Goal" to start saving toward something meaningful.
               </p>
             )}
             {(settings.savingsGoals ?? [])
@@ -534,7 +591,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                           <div className="flex items-center gap-2">
                             <p className="font-bold text-slate-800 text-sm">{goal.name || 'Unnamed Goal'}</p>
                             {isCompleted && (
-                              <span className="text-[10px] font-black text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded-full">✅ Completed</span>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                                <CheckCircle2 className="w-3 h-3" /> Completed
+                              </span>
                             )}
                           </div>
                           <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mt-1">
@@ -542,7 +601,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                             {goalDate ? ` • ${format(goalDate, 'MMM yyyy')}` : ''}
                           </p>
                           {isCompleted && goal.completedAt && (
-                            <p className="text-[10px] text-emerald-500 font-semibold mt-0.5">Reached {format(parseISO(goal.completedAt), 'MMM d, yyyy')} 🎉</p>
+                            <p className="text-[10px] text-emerald-600 font-semibold mt-0.5">Reached {format(parseISO(goal.completedAt), 'MMM d, yyyy')}</p>
                           )}
                         </div>
                       </div>
@@ -579,11 +638,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                         ) : (
                           <button 
                             onClick={() => handlePriorityToggle(goal.id)}
-                            className={`text-[10px] px-2 py-1.5 rounded-lg transition-colors border ${
+                            className={`flex items-center gap-1 text-[10px] px-2.5 py-1.5 rounded-lg transition-colors border ${
                               isPriority ? 'border-orange-200 text-orange-600 bg-orange-50 font-bold' : 'border-transparent text-slate-400 hover:bg-slate-50'
                             }`}
                           >
-                            {isPriority ? '⭐ Priority' : '☆ Make Priority'}
+                            <Star className={`w-3 h-3 ${isPriority ? 'fill-orange-500 text-orange-500' : ''}`} />
+                            {isPriority ? 'Priority' : 'Make Priority'}
                           </button>
                         )}
                       </div>
@@ -705,7 +765,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
               onClick={() => {
                 const newId = Date.now().toString();
                 setEditingBillId(newId);
-                const newBill: FixedBill = { id: newId, name: '', emoji: '💸', preset: 0 };
+                const newBill: FixedBill = { id: newId, name: '', emoji: 'receipt', preset: 0 };
                 onUpdateSettings({ fixedBills: [...(settings.fixedBills ?? []), newBill] });
               }}
               className="text-xs font-bold text-orange-500 bg-orange-50 px-3 py-1 rounded-full"
@@ -727,9 +787,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                   <div key={bill.id} className="bg-white border rounded-2xl p-4 transition-all relative border-slate-100 shadow-sm">
                     <div className="flex items-start justify-between">
                       <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-orange-50 text-orange-500 text-xl">
-                          {bill.emoji}
-                        </div>
+                        <BillIconBadge iconOrEmoji={bill.emoji} name={bill.name} size="md" />
                         <div className="flex-1 mt-0.5">
                           <p className="font-bold text-slate-800 text-sm">{bill.name || 'Unnamed Bill'}</p>
                           <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mt-1">
@@ -771,32 +829,42 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
                     </div>
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-slate-500 block mb-1.5">Bill Name</label>
-                    <div className="flex gap-2">
-                       <input
-                        type="text"
-                        value={bill.emoji}
-                        onChange={e => {
-                          const updated = [...(settings.fixedBills ?? [])];
-                          updated[bi] = { ...updated[bi], emoji: e.target.value };
-                          onUpdateSettings({ fixedBills: updated });
-                        }}
-                        className="w-12 text-center text-xl bg-white border border-slate-200 rounded-xl outline-none focus:border-orange-400"
-                        maxLength={2}
-                        placeholder="💸"
-                      />
-                      <input 
-                        type="text" 
-                        placeholder="e.g. Rent, Electricity..."
-                        value={bill.name}
-                        onChange={e => {
-                          const updated = [...(settings.fixedBills ?? [])];
-                          updated[bi] = { ...updated[bi], name: e.target.value };
-                          onUpdateSettings({ fixedBills: updated });
-                        }}
-                        className="flex-1 w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-orange-400 transition-colors"
-                      />
+                    <label className="text-xs font-medium text-slate-500 block mb-1.5">Icon</label>
+                    <div className="flex flex-wrap gap-1.5 mb-3">
+                      {BILL_ICON_OPTIONS.map(opt => {
+                        const OptIcon = opt.icon;
+                        const active = bill.emoji === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              const updated = [...(settings.fixedBills ?? [])];
+                              updated[bi] = { ...updated[bi], emoji: opt.id };
+                              onUpdateSettings({ fixedBills: updated });
+                            }}
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center border transition-all ${
+                              active ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white border-slate-200 text-slate-500 hover:border-orange-300'
+                            }`}
+                            title={opt.label}
+                          >
+                            <OptIcon className="w-4 h-4" />
+                          </button>
+                        );
+                      })}
                     </div>
+                    <label className="text-xs font-medium text-slate-500 block mb-1.5">Bill Name</label>
+                    <input 
+                      type="text" 
+                      placeholder="e.g. Rent, Electricity..."
+                      value={bill.name}
+                      onChange={e => {
+                        const updated = [...(settings.fixedBills ?? [])];
+                        updated[bi] = { ...updated[bi], name: e.target.value };
+                        onUpdateSettings({ fixedBills: updated });
+                      }}
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 outline-none focus:border-orange-400 transition-colors"
+                    />
                   </div>
                   <div>
                     <label className="text-xs font-medium text-slate-500 block mb-1.5">Monthly Amount</label>
@@ -861,29 +929,44 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
             ) : (
               <div className="flex justify-between items-center bg-orange-50 p-4 rounded-2xl border border-orange-100">
                 <div>
-                  <p className="text-sm font-semibold text-orange-800">Your payday is the {ordinal(settings.paydayDay || 1)}</p>
+                  <p className="text-sm font-semibold text-orange-900">Your payday is the {ordinal(settings.paydayDay || 1)}</p>
                   <p className="text-xs text-orange-600/80">of every month</p>
                 </div>
-                <div className="text-3xl">🎉</div>
+                <div className="w-10 h-10 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center">
+                  <Calendar className="w-5 h-5" />
+                </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Export */}
-        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm">
-          <div className="px-5 pt-4 pb-3 border-b border-slate-50">
-            <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Data</h2>
+        {/* Export & Backup */}
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm divide-y divide-slate-50">
+          <div className="px-5 pt-4 pb-3">
+            <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Data & Export</h2>
           </div>
           <motion.button whileHover={{ x: 2 }} onClick={handleExport}
-            className="w-full px-5 py-4 flex items-center justify-between">
+            className="w-full px-5 py-4 flex items-center justify-between text-left">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center">
                 <Download className="w-4 h-4 text-emerald-600" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-700">Export to CSV</p>
-                <p className="text-xs text-slate-400">Excel-ready format</p>
+                <p className="text-sm font-semibold text-slate-700">Export to CSV (Excel)</p>
+                <p className="text-xs text-slate-400">Includes all logs & fixed utility bills</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-300" />
+          </motion.button>
+          <motion.button whileHover={{ x: 2 }} onClick={handleBackupJson}
+            className="w-full px-5 py-4 flex items-center justify-between text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center">
+                <FileJson className="w-4 h-4 text-slate-600" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-700">Download Full Backup (JSON)</p>
+                <p className="text-xs text-slate-400">Saves settings, goals, bills & history</p>
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-300" />
@@ -902,13 +985,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
             <div className="flex gap-3">
               <button onClick={() => setShowResetConfirm(false)}
                 className="flex-1 bg-white border border-slate-200 rounded-xl py-2 text-sm font-semibold text-slate-600">Cancel</button>
-              <button onClick={() => { localStorage.clear(); window.location.reload(); }}
+              <button onClick={() => {
+                Object.keys(localStorage)
+                  .filter(k => k.startsWith('taptrack_'))
+                  .forEach(k => localStorage.removeItem(k));
+                window.location.reload();
+              }}
                 className="flex-1 bg-red-500 text-white rounded-xl py-2 text-sm font-semibold">Reset</button>
             </div>
           </div>
         )}
 
-        <p className="text-center text-[10px] text-slate-200 pb-2">TapTrack v2.5 🐶</p>
+        <p className="text-center text-[10px] text-slate-300 pb-2">TapTrack v2.6</p>
       </div>
 
       {/* Priority Transfer Modal */}
@@ -922,7 +1010,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({ settings, transactions
               initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
               className="bg-white rounded-3xl p-6 shadow-2xl max-w-sm w-full"
             >
-              <div className="w-12 h-12 bg-orange-100 rounded-2xl flex items-center justify-center mb-4 text-2xl text-orange-500">⭐</div>
+              <div className="w-12 h-12 bg-orange-100 rounded-2xl flex items-center justify-center mb-4 text-orange-500">
+                <Star className="w-6 h-6 fill-orange-500" />
+              </div>
               <h3 className="text-xl font-black text-slate-800 mb-2">Priority Goal Set!</h3>
               <p className="text-sm text-slate-500 mb-6 leading-relaxed">
                 You currently have <strong className="text-orange-600">{formatCurrency(settings.totalSaved, settings.currency)}</strong> in generic savings. Would you like to transfer this directly into your new priority goal?

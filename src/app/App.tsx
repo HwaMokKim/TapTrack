@@ -11,8 +11,8 @@ import { SavingsMilestone } from './components/SavingsMilestone';
 import { Transaction, UserSettings, SavingsGoal, FixedBill, FIXED_CATEGORIES } from './types';
 import { LayoutDashboard, History, PieChart, Settings } from 'lucide-react';
 import {
-  startOfMonth, endOfMonth, startOfWeek, endOfWeek,
-  isWithinInterval, differenceInCalendarDays
+  startOfMonth, endOfMonth, startOfWeek,
+  isWithinInterval, differenceInCalendarDays, format
 } from 'date-fns';
 
 type Tab = 'dashboard' | 'history' | 'insights' | 'settings';
@@ -51,11 +51,12 @@ const DEFAULT_SETTINGS: UserSettings = {
 };
 
 export function distributeSavings(pool: number, goals: SavingsGoal[], priorityId: string | null): SavingsGoal[] {
+  if (pool <= 0) return goals.map(g => ({ ...g }));
   let remainingPool = pool;
   const newGoals = goals.map(g => ({ ...g }));
 
   if (priorityId) {
-    const pGoal = newGoals.find(g => g.id === priorityId);
+    const pGoal = newGoals.find(g => g.id === priorityId && !g.archivedAt);
     if (pGoal) {
       const needed = Math.max(0, pGoal.amount - pGoal.savedSoFar);
       const applied = Math.min(remainingPool, needed > 0 ? needed : remainingPool);
@@ -66,21 +67,20 @@ export function distributeSavings(pool: number, goals: SavingsGoal[], priorityId
   }
 
   if (remainingPool > 0) {
-    const sorted = [...newGoals].sort((a,b) => {
-      if (!a.targetDate) return 1;
-      if (!b.targetDate) return -1;
-      return new Date(a.targetDate).getTime() - new Date(b.targetDate).getTime();
-    });
-    for (let g of sorted) {
+    const sorted = newGoals
+      .filter(g => !g.archivedAt)
+      .sort((a, b) => {
+        if (!a.targetDate) return 1;
+        if (!b.targetDate) return -1;
+        return new Date(a.targetDate).getTime() - new Date(b.targetDate).getTime();
+      });
+    for (const g of sorted) {
       if (remainingPool <= 0) break;
       const needed = Math.max(0, g.amount - g.savedSoFar);
       if (g.amount > 0 && needed === 0) continue; // Goal is full
       const applied = g.amount > 0 ? Math.min(remainingPool, needed) : remainingPool;
       g.savedSoFar += applied;
       remainingPool -= applied;
-      
-      const orig = newGoals.find(x => x.id === g.id);
-      if (orig) orig.savedSoFar = g.savedSoFar;
     }
   }
   return newGoals;
@@ -105,12 +105,12 @@ export function calcDailyBudget(transactions: Transaction[], settings: UserSetti
   // Fixed bills come out of the monthly pool but NOT from daily allowance
   const monthlyFixed = thisMon
     .filter(t => (FIXED_CATEGORIES.has(t.category) || t.isFixed) && !t.isIncome)
-    .reduce((s, t) => s + t.amount / t.splitBy, 0);
+    .reduce((s, t) => s + t.amount / (t.splitBy || 1), 0);
 
-  // Income adds to the monthly pool
+  // Only Spending-allocated income adds to the monthly spending pool
   const monthlyIncomeLogs = thisMon
-    .filter(t => t.isIncome)
-    .reduce((s, t) => s + t.amount / t.splitBy, 0);
+    .filter(t => t.isIncome && (t.category === 'Income:Spending' || !t.category.startsWith('Income:')))
+    .reduce((s, t) => s + t.amount / (t.splitBy || 1), 0);
 
   // Pre-set fixed bills (from Settings) are deducted from Day 1
   const presetBillsTotal = (settings.fixedBills ?? []).reduce((s, b) => s + b.preset, 0);
@@ -120,8 +120,6 @@ export function calcDailyBudget(transactions: Transaction[], settings: UserSetti
   const daysLeft = Math.max(1, daysInMonth - now.getDate() + 1);
   // Subtract both logged fixed bills AND preset fixed bills (avoid double-counting logged ones)
   const totalFixed = Math.max(monthlyFixed, presetBillsTotal);
-  const remainingPool = Math.max(0, monthlyPool - totalFixed);
-  const dailyLimit = remainingPool / daysLeft;
 
   // Only daily (non-fixed) spending affects the daily counter
   const spentToday = thisMon
@@ -132,11 +130,16 @@ export function calcDailyBudget(transactions: Transaction[], settings: UserSetti
              !t.isFixed &&
              !t.isIncome;
     })
-    .reduce((s, t) => s + t.amount / t.splitBy, 0);
+    .reduce((s, t) => s + t.amount / (t.splitBy || 1), 0);
 
   const monthlySpent = thisMon
     .filter(t => !FIXED_CATEGORIES.has(t.category) && !t.isFixed && !t.isIncome)
-    .reduce((s, t) => s + t.amount / t.splitBy, 0);
+    .reduce((s, t) => s + t.amount / (t.splitBy || 1), 0);
+
+  // Subtract prior days' spending in the month so dailyLimit rolls over accurately
+  const monthlySpentPriorDays = Math.max(0, monthlySpent - spentToday);
+  const remainingPool = Math.max(0, monthlyPool - totalFixed - monthlySpentPriorDays);
+  const dailyLimit = remainingPool / daysLeft;
 
   return { dailyLimit, spentToday, monthlyPool, monthlyFixed, monthlySpent, daysLeftInMonth: daysLeft };
 }
@@ -195,17 +198,19 @@ export default function App() {
     const today = now.getDate();
     const thisMonthKey = `${now.getFullYear()}-${now.getMonth()}`;
 
-    // 1. MONTHLY MACRO REWARD: trigger on Payday
+    // 1. MONTHLY MACRO REWARD: trigger on or after Payday (clamped to month length)
     const lastMonthlyKey = localStorage.getItem('taptrack_last_celebration');
-    if (today === settings.paydayDay && lastMonthlyKey !== thisMonthKey) {
+    const effectivePayday = Math.min(settings.paydayDay || 1, endOfMonth(now).getDate());
+    if (today >= effectivePayday && lastMonthlyKey !== thisMonthKey) {
       const savings = settings.income * settings.savingsRatio;
       setTimeout(() => {
         setMilestoneType('monthly');
         setMilestoneRollover(settings.weeklyRollover);
         setShowMilestone(true);
         setSettings(prev => {
-          const totalToDistribute = savings + prev.weeklyRollover;
-          const updatedGoals = distributeSavings(totalToDistribute, prev.savingsGoals, prev.priorityGoalId);
+          // Weekly rollovers were already distributed to goals when each week closed;
+          // only distribute this month's regular savings to avoid double-counting.
+          const updatedGoals = distributeSavings(savings, prev.savingsGoals, prev.priorityGoalId);
           return { 
             ...prev, 
             totalSaved: prev.totalSaved + savings, 
@@ -217,16 +222,14 @@ export default function App() {
       }, 800);
     }
 
-    // 2. WEEKLY MICRO REWARD: every Sunday, compute rollover
+    // 2. WEEKLY MICRO REWARD: every Monday (new week), compute last week's rollover
     const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-    const weekKey = weekStart.toISOString().split('T')[0];
+    const weekKey = format(weekStart, 'yyyy-MM-dd');
     const lastWeeklyReset = settings.lastWeeklyReset;
     if (lastWeeklyReset !== weekKey) {
       // Calculate last week's rollover
       const lastWeekStart = new Date(weekStart);
       lastWeekStart.setDate(lastWeekStart.getDate() - 7);
-      const lastWeekEnd = new Date(weekStart);
-      lastWeekEnd.setMilliseconds(-1);
 
       const budget = calcDailyBudget(transactions, settings);
       const weeklyAllowed = budget.dailyLimit * 7;
@@ -234,9 +237,9 @@ export default function App() {
         .filter(t => {
           const td = new Date(t.date);
           return td >= lastWeekStart && td < weekStart &&
-                 !FIXED_CATEGORIES.has(t.category) && !t.isFixed;
+                 !FIXED_CATEGORIES.has(t.category) && !t.isFixed && !t.isIncome;
         })
-        .reduce((s, t) => s + t.amount / t.splitBy, 0);
+        .reduce((s, t) => s + t.amount / (t.splitBy || 1), 0);
 
       const rollover = Math.max(0, weeklyAllowed - weeklySpent);
       if (rollover > 0 && lastWeeklyReset !== null) {
@@ -286,53 +289,59 @@ export default function App() {
 
   const handleSaveEntry = useCallback((entry: Omit<Transaction, 'id' | 'date'> & { linkedBillId?: string }) => {
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    let newStreak = settings.streakCount;
-    if (settings.lastLogDate !== todayStr) {
-      if (!settings.lastLogDate) {
-        newStreak = 1;
-      } else {
-        const lastDate = new Date(settings.lastLogDate);
-        const diffDays = differenceInCalendarDays(now, lastDate);
-        newStreak = diffDays === 1 ? newStreak + 1 : 1;
-      }
-    }
+    const todayStr = format(now, 'yyyy-MM-dd');
+    const effectiveAmount = entry.amount / (entry.splitBy || 1);
+
+    // Check if this linked bill was already logged earlier this month
+    const monthStart = startOfMonth(now);
+    const monthEnd = endOfMonth(now);
+    const alreadyLoggedForBill = entry.linkedBillId
+      ? transactions.some(t =>
+          t.linkedBillId === entry.linkedBillId &&
+          isWithinInterval(new Date(t.date), { start: monthStart, end: monthEnd })
+        )
+      : false;
 
     setSettings(prev => {
+      let newStreak = prev.streakCount;
+      if (prev.lastLogDate !== todayStr) {
+        if (!prev.lastLogDate) {
+          newStreak = 1;
+        } else {
+          const [y, m, d] = prev.lastLogDate.split('-').map(Number);
+          const lastDate = new Date(y, m - 1, d);
+          const diffDays = differenceInCalendarDays(now, lastDate);
+          newStreak = diffDays === 1 ? newStreak + 1 : 1;
+        }
+      }
+
+      // ── Bill Savings Rollover & Income:Savings ─────────────────────────────
+      let savingsDelta = 0;
+      let newBillSavingsDebt = prev.billSavingsDebt ?? 0;
+
+      if (entry.isIncome && entry.category === 'Income:Savings') {
+        savingsDelta = effectiveAmount;
+      } else if (entry.linkedBillId && (FIXED_CATEGORIES.has(entry.category) || entry.isFixed)) {
+        const bill = (prev.fixedBills ?? []).find(b => b.id === entry.linkedBillId);
+        if (bill && bill.preset > 0) {
+          // First payment of this bill this month credits (preset - paid);
+          // additional partial payments in the same month subtract paid so total delta = preset - sum(paid).
+          savingsDelta = alreadyLoggedForBill ? -effectiveAmount : bill.preset - effectiveAmount;
+          newBillSavingsDebt = newBillSavingsDebt - savingsDelta;
+        }
+      }
+
+      const distributedGoals = entry.isIncome && entry.category === 'Income:Savings'
+        ? distributeSavings(effectiveAmount, prev.savingsGoals ?? [], prev.priorityGoalId)
+        : (prev.savingsGoals ?? []);
+
       // Auto-stamp completedAt for goals newly crossing the threshold
-      const updatedGoals = (prev.savingsGoals ?? []).map(g => {
+      const updatedGoals = distributedGoals.map(g => {
         if (g.amount > 0 && g.savedSoFar >= g.amount && !g.completedAt) {
           return { ...g, completedAt: now.toISOString() };
         }
         return g;
       });
-
-      // ── Bill Savings Rollover ──────────────────────────────────────────────
-      // If the user logged a fixed bill that is linked to one of their presets,
-      // compute how much they over/under-spent vs. the monthly preset and
-      // adjust totalSaved (and billSavingsDebt) accordingly.
-      let savingsDelta = 0;
-      let newBillSavingsDebt = prev.billSavingsDebt ?? 0;
-
-      if (entry.linkedBillId && (FIXED_CATEGORIES.has(entry.category) || entry.isFixed)) {
-        const bill = (prev.fixedBills ?? []).find(b => b.id === entry.linkedBillId);
-        if (bill && bill.preset > 0) {
-          // How much has already been logged for this bill this month?
-          const monthStart = startOfMonth(now);
-          const monthEnd = endOfMonth(now);
-          // Note: we haven't added the new transaction yet, so read from current state
-          // We'll compute the new total including this entry
-          // delta = preset - (previously logged + this entry)
-          // positive delta = saved money (under budget), negative = overspent
-          // We simply track total this-month debits per bill via billSavingsDebt
-          // For simplicity: delta = preset - amount logged NOW
-          // Accumulated logic: each log shifts totalSaved by (preset / expected_payments - amount)
-          // We use a simpler per-payment model: the savings impact is preset minus what they paid.
-          // Over a month, multiple partial payments sum to the correct total.
-          savingsDelta = bill.preset - entry.amount;
-          newBillSavingsDebt = newBillSavingsDebt - savingsDelta; // debt increases if they overpaid
-        }
-      }
 
       const newTotalSaved = prev.totalSaved + savingsDelta;
 
@@ -350,12 +359,12 @@ export default function App() {
       ...entry,
       id: Math.random().toString(36).substr(2, 9),
       date: now.toISOString(),
-      isFixed: FIXED_CATEGORIES.has(entry.category) || !!entry.isFixed,
+      isFixed: !entry.isIncome && (FIXED_CATEGORIES.has(entry.category) || !!entry.isFixed),
     };
     setTransactions(prev => [newTransaction, ...prev]);
     setPuppyCelebration(true);
     setTimeout(() => setPuppyCelebration(false), 2200);
-  }, [settings]);
+  }, [transactions]);
 
   const handleUpdateTransaction = (updated: Transaction) => {
     setTransactions(prev => prev.map(t => t.id === updated.id ? updated : t));
@@ -492,6 +501,7 @@ export default function App() {
         {selectedTransaction && (
           <TransactionModal
             transaction={selectedTransaction}
+            currency={settings.currency}
             onClose={() => setSelectedTransaction(null)}
             onUpdate={handleUpdateTransaction}
             onDelete={handleDeleteTransaction}

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Sector } from 'recharts';
-import { Coffee, Utensils, Zap, Car, Bus, Home, ShoppingBag, Info, Target, TrendingUp, Gift, X, ChevronRight } from 'lucide-react';
+import { Target, TrendingUp, Gift, X, ChevronRight, Trophy, BarChart3 } from 'lucide-react';
 import { Transaction, UserSettings, formatCurrency } from '../types';
-import { format, startOfMonth, endOfMonth, isWithinInterval, addMonths, differenceInMonths, parseISO } from 'date-fns';
+import { format, startOfMonth, endOfMonth, isWithinInterval, differenceInMonths, parseISO } from 'date-fns';
+import { CategoryIconBadge, getCategoryVisual, formatCategoryLabel } from '../lib/icons';
 
 interface InsightsTabProps {
   transactions: Transaction[];
@@ -16,14 +17,6 @@ interface InsightsTabProps {
 }
 
 const PALETTE = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4', '#f59e0b', '#14b8a6'];
-const CATEGORY_ICONS: Record<string, React.ElementType> = {
-  Food: Utensils, Coffee, Utility: Zap, Transport: Bus,
-  Ride: Car, Shopping: ShoppingBag, Rent: Home, Other: Info,
-};
-const CATEGORY_EMOJIS: Record<string, string> = {
-  Food: '🍱', Coffee: '☕', Utility: '⚡', Transport: '🚌',
-  Ride: '🚗', Shopping: '🛍️', Rent: '🏠', Other: '📦',
-};
 
 const renderActiveShape = (props: any) => {
   const { cx, cy, innerRadius, outerRadius, startAngle, endAngle, fill } = props;
@@ -48,9 +41,9 @@ function getAvailableMonths(transactions: Transaction[]): Date[] {
 
 // ── Savings Goal Progress Card (multi-goal aware) ─────────────────────────────
 function GoalProgressCard({ settings }: { settings: UserSettings }) {
-  // Prefer the new multi-goal array; fall back to legacy single-goal fields
+  // Prefer the new multi-goal array (excluding archived); fall back to legacy single-goal fields
   let goals = settings.savingsGoals?.length
-    ? [...settings.savingsGoals]
+    ? settings.savingsGoals.filter(g => !g.archivedAt)
     : settings.savingsGoalAmount
       ? [{ id: 'legacy', name: settings.savingsGoalName || 'My Goal', amount: settings.savingsGoalAmount, targetDate: settings.savingsGoalDate, savedSoFar: settings.totalSaved || 0 }]
       : [];
@@ -72,7 +65,8 @@ function GoalProgressCard({ settings }: { settings: UserSettings }) {
   const hasGoals = goals.length > 0;
 
   const [activeGoalIdx, setActiveGoalIdx] = useState(0);
-  const goal = goals[activeGoalIdx] ?? null;
+  const safeGoalIdx = Math.min(activeGoalIdx, Math.max(0, goals.length - 1));
+  const goal = goals[safeGoalIdx] ?? null;
 
   const totalSaved = goal?.savedSoFar ?? settings.totalSaved ?? 0;
   const goalAmount = goal?.amount ?? 0;
@@ -80,14 +74,17 @@ function GoalProgressCard({ settings }: { settings: UserSettings }) {
   const progressPct = goalAmount > 0 ? Math.min(100, (totalSaved / goalAmount) * 100) : 0;
 
   let etaLine = '';
-  if (hasGoals && savingsMonthly > 0 && goal) {
-    if (goalDate) {
+  if (hasGoals && goal) {
+    const remaining = Math.max(0, goalAmount - totalSaved);
+    if (remaining <= 0 && goalAmount > 0) {
+      etaLine = 'Goal reached!';
+    } else if (goalDate) {
       const monthsLeft = Math.max(1, differenceInMonths(goalDate, new Date()));
-      const needed = goalAmount / monthsLeft;
+      const needed = remaining / monthsLeft;
       etaLine = `Need ${formatCurrency(needed, settings.currency)}/mo to hit ${format(goalDate, 'MMM yyyy')}`;
-    } else {
-      const monthsNeeded = Math.ceil(Math.max(0, goalAmount - totalSaved) / savingsMonthly);
-      etaLine = monthsNeeded <= 0 ? '🎉 Goal reached!' : `~${monthsNeeded} more months at ${formatCurrency(savingsMonthly, settings.currency)}/mo`;
+    } else if (savingsMonthly > 0) {
+      const monthsNeeded = Math.ceil(remaining / savingsMonthly);
+      etaLine = `~${monthsNeeded} more months at ${formatCurrency(savingsMonthly, settings.currency)}/mo`;
     }
   }
 
@@ -152,7 +149,7 @@ function GoalProgressCard({ settings }: { settings: UserSettings }) {
                   animate={{ scale: [0.96, 1.02, 1] }}
                   transition={{ duration: 0.6, ease: 'easeOut' }}
                 >
-                  <p className="font-black text-lg">Goal Reached! 🎉</p>
+                  <p className="font-black text-lg">Goal Reached</p>
                   <p className="text-xs font-semibold opacity-90 block mt-0.5">You successfully saved {formatCurrency(goalAmount, settings.currency)}</p>
                 </motion.div>
                 {/* Golden ripple burst from centre */}
@@ -214,7 +211,7 @@ function GoalProgressCard({ settings }: { settings: UserSettings }) {
             >
               <TrendingUp className="w-4 h-4 text-emerald-500 flex-shrink-0" />
               <div>
-                <p className="text-xs font-bold text-emerald-700">+{formatCurrency(weeklyRollover, settings.currency)} saved this week! 🐶</p>
+                <p className="text-xs font-bold text-emerald-700">+{formatCurrency(weeklyRollover, settings.currency)} saved this week</p>
                 <p className="text-[10px] text-emerald-600">
                   You spent under your budget — these are yours to keep!
                 </p>
@@ -240,8 +237,7 @@ interface BottomSheetProps {
   onClose: () => void;
 }
 function CategoryBottomSheet({ category, color, total, pct, transactions, currency, onClose }: BottomSheetProps) {
-  const Icon = CATEGORY_ICONS[category] || Info;
-  const emoji = CATEGORY_EMOJIS[category] || '📦';
+  const Icon = getCategoryVisual(category).icon;
 
   return (
     <motion.div
@@ -321,8 +317,9 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
   const [activeSlice, setActiveSlice] = useState<number | null>(null);
   const [sheetCategory, setSheetCategory] = useState<string | null>(null);
 
-  // Check for newly completed goals to celebrate globally!
+  // Check for newly completed active goals to celebrate globally!
   const celebratingGoal = settings.savingsGoals?.find(g => 
+    !g.archivedAt &&
     g.amount > 0 && 
     g.savedSoFar >= g.amount && 
     !(settings.goalsCelebrated || []).includes(g.id)
@@ -332,7 +329,7 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
   const monthEnd = endOfMonth(selectedMonth);
 
   const monthlyTransactions = transactions.filter(t =>
-    isWithinInterval(new Date(t.date), { start: selectedMonth, end: monthEnd })
+    !t.isIncome && isWithinInterval(new Date(t.date), { start: selectedMonth, end: monthEnd })
   );
 
   const spendBudget = settings.income * settings.needsRatio;
@@ -340,7 +337,7 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
   const categoryData = monthlyTransactions.reduce((acc, t) => {
     const cat = t.category;
     if (!acc[cat]) acc[cat] = 0;
-    acc[cat] += t.amount / t.splitBy;
+    acc[cat] += t.amount / (t.splitBy || 1);
     return acc;
   }, {} as Record<string, number>);
 
@@ -371,8 +368,8 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
           >
             <motion.div initial={{ scale: 0.8, y: 20 }} animate={{ scale: 1, y: 0 }} transition={{ type: 'spring', damping: 15 }} className="bg-white rounded-3xl p-8 max-w-sm w-full shadow-2xl relative overflow-hidden">
               <div className="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-orange-400 via-pink-500 to-purple-500" />
-              <div className="w-20 h-20 mx-auto bg-gradient-to-tr from-orange-100 to-pink-100 rounded-full flex items-center justify-center text-4xl mb-6 shadow-inner">
-                🎉
+              <div className="w-20 h-20 mx-auto bg-gradient-to-tr from-orange-100 to-pink-100 rounded-full flex items-center justify-center mb-6 shadow-inner">
+                <Trophy className="w-9 h-9 text-orange-500" />
               </div>
               <h2 className="text-2xl font-black text-slate-800 mb-2">Goal Reached!</h2>
               <p className="text-sm text-slate-500 mb-8 leading-relaxed font-medium">
@@ -498,7 +495,6 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
             {/* Category Legend — tapping opens bottom sheet */}
             <div className="space-y-2 pb-6">
               {chartData.map((item, index) => {
-                const Icon = CATEGORY_ICONS[item.name] || Info;
                 const color = PALETTE[index % PALETTE.length];
                 const isActive = activeSlice === index;
                 const pct = ((item.value / totalSpent) * 100).toFixed(1);
@@ -510,11 +506,8 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
                       isActive ? 'bg-slate-900 shadow-lg' : 'bg-white border border-slate-100 shadow-sm'
                     }`}>
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-                        style={{ backgroundColor: color + (isActive ? 'ff' : '22') }}>
-                        <Icon className="w-4 h-4" style={{ color: isActive ? '#fff' : color }} />
-                      </div>
-                      <span className={`font-semibold text-sm ${isActive ? 'text-white' : 'text-slate-700'}`}>{item.name}</span>
+                      <CategoryIconBadge category={item.name} size="md" inverted={isActive} />
+                      <span className={`font-semibold text-sm ${isActive ? 'text-white' : 'text-slate-700'}`}>{formatCategoryLabel(item.name)}</span>
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="text-right">
@@ -535,14 +528,10 @@ export const InsightsTab: React.FC<InsightsTabProps> = ({ transactions, settings
             style={{ background: 'linear-gradient(135deg, rgba(255,255,255,0.88) 0%, rgba(248,250,252,0.95) 100%)' }}
           >
             <div className="px-6 py-10 flex flex-col items-center gap-5">
-              {/* Floating icon */}
-              <motion.div
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                className="text-5xl select-none"
-              >
-                📊
-              </motion.div>
+              {/* Empty state icon */}
+              <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
+                <BarChart3 className="w-7 h-7 text-slate-400" />
+              </div>
               <div className="text-center">
                 <p className="font-bold text-slate-700 text-sm mb-1">Nothing tracked yet.</p>
                 <p className="text-xs text-slate-400 leading-relaxed">
